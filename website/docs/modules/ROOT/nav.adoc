@@ -59,6 +59,7 @@
 ** xref:fundamentals/modules.adoc[]
 ** xref:fundamentals/out-dir.adoc[]
 ** xref:fundamentals/library-deps.adoc[]
+** xref:fundamentals/maven-resolver-backend.adoc[]
 ** xref:fundamentals/cross-builds.adoc[]
 ** xref:fundamentals/bundled-libraries.adoc[]
 ** xref:fundamentals/configuring-jvm-versions.adoc[]

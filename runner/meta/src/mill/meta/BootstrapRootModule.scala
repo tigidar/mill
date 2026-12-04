@@ -39,6 +39,10 @@ trait BootstrapRootModule()(using
 
   override def scalaVersion: T[String] = BuildInfo.scalaVersion
 
+  /** Mill's own POMs need Coursier's resolution rules: the meta-build always uses Coursier. */
+  override private[mill] def resolverBackend: mill.api.ResolverType =
+    mill.api.ResolverType.Coursier
+
   def cliImports: T[Seq[String]] = Task.Input {
     val imports = CliImports.value
     if (imports.nonEmpty) {

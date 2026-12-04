@@ -31,4 +31,6 @@ object `package` extends MillPublishScalaModule with BuildInfo {
       BuildInfo.Value("jlineNativeVersion", jlineNativeVersion)
     )
   }
+
+  override lazy val test: MillScalaTests = new MillScalaTests {}
 }

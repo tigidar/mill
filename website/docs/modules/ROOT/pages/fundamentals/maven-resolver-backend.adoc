@@ -1,0 +1,203 @@
+= Maven Resolver Backend
+
+NOTE: The Maven Resolver backend is experimental. It is opt-in, and a build without
+`mill-resolver-backend` resolves exactly as before.
+
+By default Mill resolves dependencies with https://get-coursier.io/[Coursier]. As an
+opt-in alternative, the classpath dependencies of your modules can be resolved with
+https://maven.apache.org/resolver/[Maven Resolver], the library that `mvn` uses. With this
+backend, module dependencies are resolved with Maven's rules and with the same
+`~/.m2/settings.xml` that `mvn` reads: mirrors, `<server>` credentials, proxies, encrypted
+passwords and the local repository.
+
+== Enabling the backend
+
+Set `mill-resolver-backend` in the xref:cli/build-header.adoc[build header]:
+
+[source,scala]
+----
+//| mill-resolver-backend: maven
+package build
+import mill.*, javalib.*
+
+object foo extends JavaModule {
+  def mvnDeps = Seq(mvn"com.google.code.gson:gson:2.11.0")
+}
+----
+
+The key can also be set in a `.mill-resolver-backend` file (or `.config/mill-resolver-backend`)
+next to `build.mill`, containing `maven`. The other value, and the default, is `coursier`. An
+unknown value is rejected before the Mill daemon starts. Switching to or from `maven` restarts
+the daemon; the tasks that depend on the resolved classpaths run again.
+
+== What the backend resolves
+
+The backend resolves the classpath dependencies of your `JavaModule`, `ScalaModule` and
+`KotlinModule` modules: `resolvedMvnDeps` (the compile classpath), `resolvedRunMvnDeps` (the
+runtime classpath), their source jars (`resolvedMvnSources`, the sources and dependency
+modules reported to IDEs through BSP), `prepareOffline` and `showMvnDepsTree`.
+
+Each module is resolved as Maven resolves a project of a reactor build, with its upstream
+modules as the other projects:
+
+[cols="1,1"]
+|===
+| Mill | Maven scope
+
+| `mvnDeps`, `moduleDeps` | `compile`
+| `compileMvnDeps`, `compileModuleDeps` | `provided`
+| `runMvnDeps`, `runModuleDeps` | `runtime`
+| `depManagement` (with exclusions), forced versions | `<dependencyManagement>`
+| `bomMvnDeps`, `bomModuleDeps` | `<dependencyManagement>` imports
+|===
+
+The compile classpath is Maven's `compile` classpath (scopes `compile`, `provided`, `system`),
+the runtime classpath Maven's `runtime` classpath (`compile`, `runtime`). Optional
+dependencies of upstream modules are not transitive, as in Maven. Artifacts are stored in the
+Maven local repository (by default `~/.m2/repository`), not in the Coursier cache.
+
+For the same declarations, the backend resolves the same artifacts as
+`mvn dependency:build-classpath`, in the same order, with two exceptions: a POM can list a
+`provided` dependency between `compile` dependencies, while the backend lists
+`compileMvnDeps` after `mvnDeps` (and `moduleDeps` before both); and
+`TestModule.Junit4` adds Mill's JUnit runner (`junit-interface`) to the test classpath.
+
+== What stays on Coursier
+
+Mill itself still uses Coursier for:
+
+* the launcher, which resolves the Mill daemon classpath (and, unless `mill-jvm-version` is
+  `system`, downloads the JVM),
+* the meta-build: `build.mill` and the plugins in `//| mvnDeps`,
+* Mill's internal tools: Zinc, the Scala compiler and its bridge for each Scala version in use,
+  and the Maven Resolver worker itself,
+* the tasks that resolve a module together with its own coordinates, which only Coursier knows:
+  the dependencies written into published `ivy.xml` and POM files, `console` and the other
+  REPLs, `mill.idea/` and `mill.eclipse/`, native images, Quarkus, Revapi, and contrib plugins
+  such as the CycloneDX SBOM. Where Maven Resolver and Coursier pick different versions, these
+  tasks reflect Coursier's choice: an SBOM then does not describe the classpath built with this
+  backend.
+
+The POMs of Mill's own artifacts are written for Coursier's resolution rules, so the launcher
+and the meta-build are always resolved with Coursier, whatever the backend. Artifacts that are
+both a tool dependency and a module dependency, such as `scala-library`, are downloaded into
+both caches.
+
+The configuration that applies to Coursier, such as `COURSIER_REPOSITORIES` or
+`mill-repositories`, therefore still matters for these downloads; see
+xref:cli/installation-ide.adoc#_using_mill_without_access_to_maven_central[Using Mill without access to Maven Central].
+
+== `settings.xml` support
+
+The backend reads Maven's settings files:
+
+* user settings: `~/.m2/settings.xml`, or the file given by the system property
+  `maven.user.settings` (an error if that file does not exist),
+* global settings: `$MAVEN_HOME/conf/settings.xml` (or `$M2_HOME`), or the file given by
+  `maven.installation.settings` (an error if that file does not exist).
+
+These system properties, and `maven.repo.local`, are read by the Mill daemon, so they are set
+in `.mill-jvm-opts`; relative paths are relative to the project:
+
+[source]
+----
+-Dmaven.user.settings=ci/settings.xml
+-Dmaven.repo.local=/path/to/repository
+----
+
+From the settings, the backend applies:
+
+* the repositories of the active profiles, before the module's own repositories and the
+  profile declared last first, as `mvn` orders them. A profile repository with the id `central`
+  replaces Maven Central. A profile is active if it is listed in `<activeProfiles>` or has
+  `<activation><activeByDefault>true</activeByDefault></activation>`. Other activation
+  conditions (JDK, OS, property, file) are not supported,
+* `<mirrors>`, matched against the repository ids (Maven Central has the id `central`),
+* `<servers>` credentials, matched against the repository ids (see
+  <<_repositories_credentials_and_checksums>>),
+* active `<proxies>`, with credentials,
+* passwords encrypted with `settings-security.xml` (`~/.m2/settings-security.xml`, or the
+  file given by `-Dsettings.security`, which must be an absolute path, such as
+  `-Dsettings.security=$WORKSPACE/ci/settings-security.xml` in `.mill-jvm-opts`), for servers
+  and proxies,
+* `<localRepository>`, unless `maven.repo.local` is set,
+* `${env.NAME}`, with the environment of the Mill command (`MAVEN_HOME` and `M2_HOME` too).
+  If the variable is not set in that environment, Maven takes the Mill daemon's value; the
+  backend warns. The backend stores the variable names under `out/`, not their values or a
+  digest of them, and its download messages name repository ids, not URLs. A changed value is
+  used by the next resolution, also in a running Mill daemon; it does not by itself make
+  resolved module dependencies resolve again.
+
+Mill's `--offline` flag makes the Maven Resolver session offline as well. A change of a
+settings file or of the `settings-security.xml` file takes effect at the next command.
+
+The JVM's proxy properties (`-Dhttps.proxyHost`, ...) and the `HTTPS_PROXY` / `HTTP_PROXY`
+environment variables are not used by the backend, as with `mvn`. Use `<proxies>` in
+`settings.xml`.
+
+== Repositories, credentials and checksums
+
+* Only the Maven repositories of the module (`repositories`, `repositoriesTask`), the
+  repositories of the active `settings.xml` profiles and the mirrors of either are contacted.
+  Ivy repositories such as `ivy2Local` are skipped. Unlike `mvn`, the `<repositories>` declared
+  in the POMs of dependencies are not used (Coursier does not use them either).
+* Repository ids, which `<mirrorOf>` and `<server>` entries refer to: Maven Central is
+  `central`; a module repository whose URL equals the URL of an active profile repository takes
+  that repository's id; any other repository gets an id made of its URL and a hash, such as
+  `nexus.example.com_repository_maven_relea-1a2b3c4d`, which error messages show. To give a
+  repository credentials from `settings.xml`, declare it in an active profile (with the same URL
+  in the build, or only there) and use that id in `<server>`.
+* Credentials set on a repository in the build (`MavenRepository(url, authentication = ...)`)
+  are used; a `<server>` with the repository's id in `settings.xml` takes precedence. If an
+  active profile declares the same URL, the profile's repository is used (as in `mvn`), with
+  `<server>` credentials only. As with
+  Coursier, credentials marked https-only (the default) are not sent to `http://` URLs.
+  `COURSIER_CREDENTIALS` and Coursier's credentials files are not read.
+* A checksum that does not match fails the resolution (like Coursier; `mvn` only warns by
+  default). A repository without checksum files, such as a directory filled by `mvn install`, is
+  accepted, as with Coursier.
+* Problems with POMs (invalid, missing) and downloads are reported as warnings. The download in
+  progress is shown in the ticker and written to the task's log file under `out/`, as
+  `Downloading from <repository id>: <path>`, without the repository URL; each completed
+  download is logged at debug level (`--debug`).
+
+== Differences from the Coursier backend
+
+* *Version conflicts.* Maven Resolver picks the version nearest to the root of the dependency
+  graph; Coursier picks the highest version. With `commons-text:1.12.0` (which depends on
+  `commons-lang3:3.14.0`) and a direct dependency on `commons-lang3:3.9`, the Maven backend
+  puts `commons-lang3-3.9.jar` on the classpath and the Coursier backend `3.14.0`. Use
+  `depManagement` or a forced version to pin a version under both backends.
+* *Compile-only dependencies.* A `compileMvnDeps` or `compileModuleDeps` entry is a `provided`
+  dependency, and Maven puts the `runtime` dependencies of a `provided` dependency on the compile
+  classpath; Coursier does not.
+* *Dependency management of upstream modules.* The `depManagement` and forced versions of a
+  module in `moduleDeps` apply to that module's own declarations only, as in a Maven reactor;
+  Coursier also applies them to the dependencies below that module.
+* *Resolution parameters.* Forced versions in `resolutionParams` (such as those of
+  `ScalaModule`, which align `scala-library`, `scala-reflect` and `scala-compiler` with
+  `scalaVersion`) and its exclusions apply to the whole graph. Its properties (such as the
+  `os.detected.*` ones of `OsDetectorModule`) are not applied: like `mvn`, Maven Resolver does
+  not interpolate the POMs of dependencies with them; the backend warns. Other non-default
+  parameters and a `resolutionCustomizer` fail the task.
+* *Gradle module metadata.* Maven Resolver reads POMs only; `checkGradleModules` (set by
+  `KotlinModule`) has no effect.
+* *Versions.* Exact versions and Maven version ranges such as `[1.0,2.0)` are supported;
+  Coursier's `1.+` and `latest.release` fail the task with a message.
+* *`mapDependencies`* applies to the dependencies the modules declare; if it would change a
+  transitive dependency (Coursier applies it to those too), the task fails.
+* *Classpath order.* Depth-first, as `mvn` orders it, with a module's `moduleDeps` before its
+  own dependencies; Coursier orders differently.
+* *`showMvnDepsTree`* shows the tree of the Maven resolution, like `mvn dependency:tree`;
+  `--inverse` and `--whatDependsOn` are not supported.
+* *Cache.* Artifacts go to the Maven local repository, which is shared with `mvn`.
+
+== Limits
+
+* The backend does not change how Mill itself is installed or started. Corporate network
+  settings for the launcher, the internal tools and the tasks listed under
+  <<_what_stays_on_coursier>> are those of Coursier.
+* A TLS-inspecting proxy must be trusted by the JVM's trust store; the backend uses the same
+  JVM trust store as Coursier.
+* Kotlin Multiplatform, Scala.js, Scala Native and Android specific dependency handling have
+  not been compared between the backends.

@@ -1,6 +1,7 @@
 package mill.launcher
 
 import io.github.alexarchambault.nativeterm.NativeTerminal
+import mill.api.ResolverType
 import mill.api.internal.OneOrMore
 import mill.client.ClientUtil
 import mill.constants.*
@@ -196,8 +197,16 @@ object MillProcessLauncher {
     val javaOpts = mill.api.internal.ParseArgs.parseShellArgs(env.getOrElse("JAVA_OPTS", ""))
     val jdkJavaOptions =
       mill.api.internal.ParseArgs.parseShellArgs(env.getOrElse("JDK_JAVA_OPTIONS", ""))
-    configOpts ++ javaOpts ++ jdkJavaOptions
+    // The resolver backend is a daemon system property, so a change must restart the daemon
+    configOpts ++ javaOpts ++ jdkJavaOptions ++ resolverBackendOpts(workDir)
   }
+
+  /** The daemon system property for a non-default `mill-resolver-backend`, else nothing. */
+  private def resolverBackendOpts(workDir: os.Path): Seq[String] =
+    resolverBackend(workDir) match {
+      case ResolverType.Coursier => Nil
+      case backend => Seq(s"-Dmill.resolver.backend=${backend.toString.toLowerCase}")
+    }
 
   def isWin: Boolean = System.getProperty("os.name", "").startsWith("Windows")
 
@@ -212,6 +221,14 @@ object MillProcessLauncher {
       catch { case _: NumberFormatException => None }
     )
   }
+
+  /**
+   * The build's `mill-resolver-backend` (default Coursier). It selects how the daemon
+   * resolves module dependencies; the launcher itself always uses Coursier.
+   */
+  private[mill] def resolverBackend(workDir: os.Path): ResolverType =
+    loadMillConfig(ConfigConstants.millResolverBackend, workDir).headOption
+      .fold(ResolverType.Coursier)(ResolverType.parse)
 
   def javaHome(
       env: Map[String, String],
@@ -282,6 +299,7 @@ object MillProcessLauncher {
     Seq(javaExe(env, workDir, millRepositories)) ++
       millProps ++
       serverTimeoutOpt ++
+      resolverBackendOpts(workDir) ++
       encodingOpts ++
       jdk23PlusOpts ++
       loadMillConfig(ConfigConstants.millJvmOpts, workDir) ++

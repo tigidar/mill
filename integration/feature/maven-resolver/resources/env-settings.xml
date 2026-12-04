@@ -1,0 +1,5 @@
+<settings>
+  <servers>
+    <server><id>corp</id><username>ci</username><password>${env.MILL_IT_REPO_PASS}</password></server>
+  </servers>
+</settings>

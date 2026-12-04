@@ -278,6 +278,30 @@ object Deps {
       mvn"org.apache.maven.resolver:maven-resolver-transport-wagon:$mavenResolverVersion"
   }
 
+  /** The Maven resolver backend (`mill-resolver-backend: maven`), libs.javalib.maven-resolver-core */
+  object MavenResolverBackend {
+    val mavenResolverVersion = "2.0.25"
+    // The Maven version that maven-resolver-supplier-mvn3 $mavenResolverVersion is built on
+    // (maven-resolver-provider, maven-model-builder), so that maven-settings matches it
+    val mavenVersion = "3.10.0"
+    val all = Seq(
+      mvn"org.apache.maven.resolver:maven-resolver-api:$mavenResolverVersion",
+      mvn"org.apache.maven.resolver:maven-resolver-util:$mavenResolverVersion",
+      mvn"org.apache.maven.resolver:maven-resolver-connector-basic:$mavenResolverVersion",
+      mvn"org.apache.maven.resolver:maven-resolver-supplier-mvn3:$mavenResolverVersion",
+      mvn"org.apache.maven.resolver:maven-resolver-transport-apache:$mavenResolverVersion",
+      mvn"org.apache.maven.resolver:maven-resolver-transport-file:$mavenResolverVersion",
+      mvn"org.apache.maven:maven-settings:$mavenVersion",
+      mvn"org.apache.maven:maven-settings-builder:$mavenVersion",
+      // LegacyDispatcher decrypts Maven 3 `{...}` passwords (settings-security.xml)
+      mvn"org.codehaus.plexus:plexus-sec-dispatcher:4.1.0"
+    )
+    // The worker's own classpath has plexus-utils 3.6.2 (from Maven), which contains the
+    // org.codehaus.plexus.util.xml classes. The flat classpath of the tests also has Mill's
+    // plexus-utils 4.x, which does not; plexus-xml provides them there.
+    val plexusXmlForTests = mvn"org.codehaus.plexus:plexus-xml:3.0.1"
+  }
+
   // check with
   //   cs complete-dep io.get-coursier.jvm.indices:index-linux-amd64: | sort -V
   val coursierJvmIndexVersion = "0.0.5"

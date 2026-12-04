@@ -1,0 +1,17 @@
+package build
+import mill.*, javalib.*, javalib.publish.*
+
+object foo extends JavaModule with PublishModule {
+  def mvnDeps = Seq(
+    mvn"com.google.code.gson:gson:2.11.0"
+  )
+  def publishVersion = "0.1.0"
+  def pomSettings = PomSettings(
+    "foo",
+    "org.example",
+    "https://example.org",
+    Seq(License.MIT),
+    VersionControl.github("example", "foo"),
+    Seq()
+  )
+}

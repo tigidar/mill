@@ -67,6 +67,19 @@ trait BspJavaModule extends mill.api.Module with BspJavaModuleApi {
       )] = Task {
     (
       // full list of dependencies, including transitive ones
+      bspDependencyModules0(),
+      jm.unmanagedClasspath().map(_.path.toNIO)
+    )
+  }
+
+  // With the Maven backend, the modules of the resolution behind the compile classpath
+  private def bspDependencyModules0: Task[Seq[(String, String, String)]] =
+    if (jm.resolverBackend == mill.api.ResolverType.Maven) {
+      val resolution = mill.javalib.MavenBackend.resolution(jm, runtime = false, sources = false)
+      Task.Anon {
+        resolution().map(a => (a.groupId, s"${a.groupId}:${a.artifactId}", a.version)).distinct
+      }
+    } else Task.Anon {
       jm.millResolver()
         .resolution(
           Seq(
@@ -75,10 +88,8 @@ trait BspJavaModule extends mill.api.Module with BspJavaModuleApi {
           )
         )
         .orderedDependencies
-        .map { d => (d.module.organization.value, d.module.repr, d.version) },
-      jm.unmanagedClasspath().map(_.path.toNIO)
-    )
-  }
+        .map { d => (d.module.organization.value, d.module.repr, d.version) }
+    }
 
   override private[mill] def bspBuildTargetSources
       : Task.Simple[(sources: Seq[Path], generatedSources: Seq[Path])] = {

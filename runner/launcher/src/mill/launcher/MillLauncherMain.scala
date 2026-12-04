@@ -67,6 +67,8 @@ object MillLauncherMain {
     try {
       val millRepositories =
         MillProcessLauncher.loadMillConfig(ConfigConstants.millRepositories, workDir)
+      // Fail fast on an invalid `mill-resolver-backend`, before any daemon interaction
+      MillProcessLauncher.resolverBackend(workDir)
       val runnerClasspath = CoursierClient.resolveMillDaemon(regularOutDir, millRepositories)
       val optsArgs = MillProcessLauncher.loadMillConfig(ConfigConstants.millOpts, workDir) ++ args
 

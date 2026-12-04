@@ -1,0 +1,2 @@
+-Dmaven.repo.local=maven-local-repo
+-Dmaven.user.settings=empty-settings.xml

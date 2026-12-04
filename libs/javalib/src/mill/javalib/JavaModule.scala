@@ -20,6 +20,7 @@ import mill.api.{
   MillException,
   ModuleRef,
   PathRef,
+  ResolverType,
   Result,
   Segment,
   Task,
@@ -1227,7 +1228,22 @@ trait JavaModule
     compileResources() ++ unmanaged
   }
 
-  private[mill] def resolvedMvnDeps0(sources: Boolean) = Task.Anon {
+  /**
+   * The `mill-resolver-backend` of [[resolvedMvnDeps]], [[resolvedRunMvnDeps]] and their
+   * sources. Tasks that resolve the module's own coordinates through [[millResolver]]
+   * (publishing, IDE generators, `console`) use Coursier with either backend.
+   */
+  private[mill] def resolverBackend: ResolverType = ResolverType.current
+
+  private def mavenBackend: Boolean = resolverBackend == ResolverType.Maven
+
+  // Chosen when the task is constructed, so that a build on Coursier keeps its task graph
+  // (a task body evaluates every task it references, in every branch)
+  private[mill] def resolvedMvnDeps0(sources: Boolean): Task[Seq[PathRef]] =
+    if (mavenBackend) MavenBackend.classpath(this, runtime = false, sources = sources)
+    else resolvedMvnDeps0Coursier(sources)
+
+  private def resolvedMvnDeps0Coursier(sources: Boolean) = Task.Anon {
     millResolver().classpath(
       Seq(
         BoundDep(
@@ -1272,6 +1288,13 @@ trait JavaModule
    * publish them, or to provide those sources through another mechanism.
    */
   def bspMvnDependencySources: T[Seq[PathRef]] = Task {
+    bspMvnDependencySources0()
+  }
+
+  private def bspMvnDependencySources0: Task[Seq[PathRef]] =
+    if (mavenBackend) resolvedMvnDeps0(sources = true) else bspMvnDependencySourcesCoursier
+
+  private def bspMvnDependencySourcesCoursier = Task.Anon {
     millResolver().classpath(
       Seq(
         coursierDependencyTask().withConfiguration(cs.Configuration.provided),
@@ -1318,6 +1341,14 @@ trait JavaModule
         if (warn.nonEmpty) Task.log.warn(warn.mkString("\n"))
       )
     }
+    resolvedRunMvnDeps0()
+  }
+
+  private def resolvedRunMvnDeps0: Task[Seq[PathRef]] =
+    if (mavenBackend) MavenBackend.classpath(this, runtime = true, sources = false)
+    else resolvedRunMvnDepsCoursier
+
+  private def resolvedRunMvnDepsCoursier = Task.Anon {
     millResolver().classpath(
       Seq(
         BoundDep(
@@ -1581,7 +1612,7 @@ trait JavaModule
    * Command to print the transitive dependency tree to STDOUT.
    */
   def showMvnDepsTree(args: MvnDepsTreeArgs = MvnDepsTreeArgs()): Command[String] = {
-    val treeTask = mvnDepsTree(args)
+    val treeTask = if (mavenBackend) MavenBackend.depsTree(this, args) else mvnDepsTree(args)
     Task.Command(exclusive = true) {
       val rendered = treeTask()
       if (rendered.replace("\n", "").trim.nonEmpty) {
@@ -1685,7 +1716,8 @@ trait JavaModule
    */
   override def prepareOffline(all: Flag): Command[Seq[PathRef]] = {
     val tasks =
-      if (all.value) Seq(
+      if (mavenBackend) MavenBackend.prepareOffline(this, all.value)
+      else if (all.value) Seq(
         Task.Anon {
           millResolver().classpath(
             Seq(
@@ -1977,6 +2009,10 @@ object JavaModule {
       .replace(":", ".") // scripts
     )
   private[mill] def internalVersion = "0+mill-internal"
+
+  /** How the Maven resolver backend refers to a module (see `MavenBackend`). */
+  private[mill] def mavenBackendModuleId(m: JavaModule): cs.Module =
+    cs.Module(internalOrg, moduleName(m.moduleSegments), Map.empty)
 
 }
 

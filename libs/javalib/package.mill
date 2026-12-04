@@ -42,6 +42,8 @@ object `package` extends MillStableScalaModule {
     super.localTestExtraModules ++ Seq(
       worker,
       `maven-worker`,
+      `maven-resolver-core`,
+      `maven-resolver-worker`,
       `pgp-worker`,
       `classgraph-worker`,
       `jarjarabrams-worker`,
@@ -254,6 +256,34 @@ object `package` extends MillStableScalaModule {
     // we exclude maven-worker module to workaround issue
     // https://github.com/com-lihaoyi/mill/pull/5977/#issuecomment-3407301062
     override def includeInApiDocs = false
+  }
+
+  /**
+   * Maven Resolver session and settings.xml handling for the Maven resolver backend
+   * (`mill-resolver-backend: maven`), without Mill dependencies: it runs in the worker's
+   * isolated classloader.
+   */
+  object `maven-resolver-core` extends MillPublishScalaModule {
+    def mvnDeps = Deps.MavenResolverBackend.all
+    // Like maven-worker: Maven Resolver's jars on the unidoc classpath conflict with the
+    // other Maven Resolver versions of Mill's build
+    override def includeInApiDocs = false
+    def testMvnDeps =
+      super.testMvnDeps() ++ Seq(Deps.osLib, Deps.MavenResolverBackend.plexusXmlForTests)
+  }
+
+  /** Worker that runs in an isolated classloader and delegates to maven-resolver-core. */
+  object `maven-resolver-worker` extends MillPublishScalaModule {
+    // The API types (mill.javalib.internal.MavenResolverSupport) come from Mill's own
+    // classloader at runtime, so javalib is needed to compile only. On the worker's
+    // classpath, javalib's dependencies would bring a second SLF4J binding (logback).
+    def compileModuleDeps = Seq(build.libs.javalib)
+    def moduleDeps = Seq(`maven-resolver-core`)
+    override def includeInApiDocs = false
+    override lazy val test: MillScalaTests = new MillScalaTests {
+      def moduleDeps = super.moduleDeps ++ Seq(build.libs.javalib)
+      def mvnDeps = super.mvnDeps() ++ Seq(Deps.MavenResolverBackend.plexusXmlForTests)
+    }
   }
 
   object `scalameta-worker` extends MillPublishScalaModule {
